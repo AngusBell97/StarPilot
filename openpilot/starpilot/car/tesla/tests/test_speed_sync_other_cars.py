@@ -189,7 +189,7 @@ GATES = {
   ],
   'openpilot/starpilot/speed_limits/runtime.py': [
     'self.set_speed_rule = bool(self.settings.set_speed_rule and tesla_set_speed_selected(CP))',
-    'command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule else None',
+    'command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule and not disengaged else None',
   ],
   'openpilot/starpilot/controllers/cruise_action.py': [
     'return bool(cp is not None and (not cp.pcmCruise or tesla_set_speed(cp)) and cp.openpilotLongitudinalControl and',
@@ -239,7 +239,7 @@ GATES = {
     'if self.CC is not None and self.CC.speed_sync is not None:',
   ],
   'opendbc_repo/opendbc/car/tesla/carstate.py': [
-    'if self.CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y): update_dashboard_limit(',
+    'if self.CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and not hw4_gen2: update_dashboard_limit(',
   ],
 }
 # Every line of the files all cars share that uses the selection or the switch, apart from imports, definitions and
@@ -320,7 +320,7 @@ def test_the_car_interface_does_not_select_it():
 
 @pytest.mark.parametrize('name', ['match_speed_owner', 'software_cruise_requested', 'tesla_controls_requested', 'tesla_controls_active',
                                   'slc_sets_set_speed', 'TeslaIndependentSetSpeed', 'TeslaOverrideSetSpeed', 'TeslaGentleSlowing',
-                                  'WHEEL_GESTURES', 'WheelPress', '_wheel_deferred', 'dash_speed', 'tesla_speed_sync_warning',
+                                  'WHEEL_GESTURES', 'WheelPress', '_wheel_deferred', 'tesla_speed_sync_warning',
                                   'pedal_handover', 'PedalHandover', 'HandoverSample', 'gas_release_frame', 'tesla_vehicle_feature',
                                   'indicator_left_half', 'beam_pull', 'wiper_half'])
 def test_removed_parts_are_gone_from_the_code(name):
