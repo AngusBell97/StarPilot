@@ -220,6 +220,9 @@ class OnroadState:
   conditional_perception: ConditionalDisplay | None = None
   conditional_effective: ConditionalDisplay | None = None
   conditional_lead: ConditionalLead | None = None
+  # Live and target follow time in profile seconds, for the Actual/Target Lead Time widget.
+  follow_time_s: float | None = None
+  follow_target_s: float | None = None
   visual_preview: OnroadVisualPreview | None = None
   border_signals: BorderSignals | None = None
   stopped_duration_s: int | None = None
