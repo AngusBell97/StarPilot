@@ -21,6 +21,7 @@ from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
 from opendbc.car.toyota import radar_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
+from opendbc.car.tesla.values import TeslaSafetyFlags
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, read_gain
@@ -127,6 +128,11 @@ class Controls:
     self.aol_replay = feature_enabled(self.params, self.CP, 'aol', os.environ)
     self.aol_transition_diagnostic = TransitionDiagnostic() if self.aol_replay and self.CP.brand == 'gm' else None
     self.ordinary_axis_ack_required = axis_policy_for(self.CP).ordinary_axis_ack_required
+    # Model 3, Y and X keep the longitudinal request going under the accelerator (see state_control). Pre-AP has its
+    # own panda mode, and HW1 uses the Tesla mode's HW1 hooks, which still block it, so both are left out.
+    self.tesla_pedal_commands = bool(self.CP.brand == 'tesla' and self.CP.openpilotLongitudinalControl and
+                                     any(c.safetyModel == car.CarParams.SafetyModel.tesla and
+                                         not c.safetyParam & TeslaSafetyFlags.HW1 for c in self.CP.safetyConfigs))
     self.longitudinal_inputs = LongitudinalInputs(self.CP, self.params, lambda: self.sm)
     from opendbc.car.hyundai.software_cruise import selected as software_cruise_selected
     self.hyundai_software_cruise = software_cruise_selected(self.CP)
@@ -407,6 +413,16 @@ class Controls:
     CC.latActive = ordinary_lateral_requested(self.sm['selfdriveState'].active, CS, self.CP)
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
     CC.longActive = self.longitudinal_inputs.qualify_active(CC.longActive)
+    # Tesla: while the accelerator alone is overriding, the longitudinal controller keeps running (integrator frozen)
+    # and its request still goes to the car, which the Tesla panda mode allows (tesla.h). The request is then already
+    # in place when the pedal comes up, and the planner does not restart from the car's acceleration, so there is no
+    # dip at the hand-back. The driver's pedal still wins while pressed: the Tesla shows OVERRIDE and follows the
+    # pedal. CC.longActive stays False, so every other feature still sees the driver overriding. After dzid26's
+    # "Long control active on gas override" (sunnypilot 49b5ceb73), which sets CC.longActive instead.
+    tesla_pedal_long = bool(
+      getattr(self, 'tesla_pedal_commands', False) and CC.enabled and not CC.longActive and CS.gasPressed and not CS.brakePressed and
+      self.sm['selfdriveState'].enabled and
+      all(e.name == 'gasPressedOverride' for e in self.sm['onroadEvents'] if e.overrideLongitudinal))
     if self.aol_replay:
       now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
       if late_gm_refresh:
@@ -574,7 +590,7 @@ class Controls:
                                 current(self.sm, "longitudinalPlan", now_ns) and
                                 math.isfinite(long_plan.aTarget) and
                                 not any(e.overrideLongitudinal for e in self.sm["onroadEvents"]))
-    if not (CC.longActive or software_cruise_active):
+    if not (CC.longActive or software_cruise_active or tesla_pedal_long):
       self.LoC.reset()
 
     # accel PID loop
@@ -586,7 +602,8 @@ class Controls:
 
     pid_accel_limits = preap_pedal_limits(self.CP, CS.vEgo, getattr(self.sm['selfdriveState'].personality, 'raw', 1), pid_accel_limits)
     longitudinal_output = self.LoC.update(
-      CC.longActive or software_cruise_active, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits, context=longitudinal_context
+      CC.longActive or software_cruise_active or tesla_pedal_long, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits,
+      context=longitudinal_context, freeze_integrator=tesla_pedal_long
     )
     actuators.accel = final_output(longitudinal_output)
     if self.longitudinal_inputs.publish_state or publish_takeoff_state:
